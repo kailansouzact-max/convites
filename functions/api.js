@@ -27,8 +27,8 @@ export async function onRequest({request,env}){
  const [i]=await sql`WITH i AS (INSERT INTO wedding_invites(label,modality) VALUES (${b.label},${b.modality}) RETURNING *) , g AS (INSERT INTO wedding_guests(invite_id,name) SELECT i.id,n FROM i CROSS JOIN unnest(${b.names}::text[]) n) SELECT * FROM i`;return reply(i,201);}
  return reply({error:'Método inválido'},405);
  }
- if(!token||! /^[0-9a-f-]{36}$/i.test(token))return reply({error:'Convite inválido'},404);
- const [i]=await sql`SELECT i.id,i.label,i.modality,r.submitted_at,s.deadline,now()<s.deadline AS open FROM wedding_invites i CROSS JOIN wedding_settings s LEFT JOIN wedding_rsvp r ON r.invite_id=i.id WHERE i.token=${token}::uuid AND s.id=1`;
+ if(!token||! /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9_-]{10})$/i.test(token))return reply({error:'Convite inválido'},404);
+ const [i]=await sql`SELECT i.id,i.label,i.modality,r.submitted_at,s.deadline,now()<s.deadline AS open FROM wedding_invites i CROSS JOIN wedding_settings s LEFT JOIN wedding_rsvp r ON r.invite_id=i.id WHERE (i.token::text=${token} OR i.short_code=${token}) AND s.id=1`;
  if(!i)return reply({error:'Convite não encontrado'},404);
  const guests=await sql`SELECT g.id,g.name,a.attending FROM wedding_guests g LEFT JOIN wedding_rsvp_answers a ON a.guest_id=g.id WHERE g.invite_id=${i.id} ORDER BY g.name`;
  if(request.method==='GET')return reply({...i,guests});
