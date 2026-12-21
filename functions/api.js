@@ -15,6 +15,9 @@ export async function onRequest({request,env}){
  if(b.video_url){let u=new URL(b.video_url);if(u.protocol!=='https:')return reply({error:'Use HTTPS'},400);}
  await sql`UPDATE wedding_settings SET deadline=(${b.deadline}::date+1)::timestamp AT TIME ZONE 'America/Bahia',video_url=${b.video_url||null} WHERE id=1`;return reply({ok:true});}
  if(b.operation==='sent'){if(typeof b.sent!=='boolean')return reply({error:'Dados inválidos'},400);await sql`UPDATE wedding_invites SET sent=${b.sent} WHERE id=${b.id}::uuid`;return reply({ok:true});}
+ if(b.operation==='reset'){
+ if(typeof b.id!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(b.id)||b.confirm!==true)return reply({error:'Confirmação necessária'},400);
+ const result=await sql.transaction([sql`SELECT id FROM wedding_invites WHERE id=${b.id}::uuid FOR UPDATE`,sql`DELETE FROM wedding_rsvp_answers WHERE invite_id=${b.id}::uuid`,sql`DELETE FROM wedding_rsvp WHERE invite_id=${b.id}::uuid RETURNING invite_id`,sql`INSERT INTO wedding_audit_log(invite_id,action) SELECT id,'admin_reset' FROM wedding_invites WHERE id=${b.id}::uuid`]);return result[0].length?reply({ok:true}):reply({error:'Convite não encontrado'},404);}
  if(b.operation==='correct'){
  const guests=await sql`SELECT id FROM wedding_guests WHERE invite_id=${b.id}::uuid`;
  if(!guests.length||!Array.isArray(b.answers)||b.answers.length!==guests.length||guests.some(g=>b.answers.filter(a=>a.id===g.id&&typeof a.attending==='boolean').length!==1))return reply({error:'Responda todos os convidados'},400);
