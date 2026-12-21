@@ -8,6 +8,20 @@ export async function onRequest({request,env}){
  if(action==='online'){const [s]=await sql`SELECT video_url FROM wedding_settings WHERE id=1`;return reply(s);}
  if(action==='admin'){
  if(!env.ADMIN_PASSWORD || request.headers.get('Authorization')!=='Bearer '+env.ADMIN_PASSWORD)return reply({error:'Acesso negado'},401);
+ if(request.method==='PATCH'){
+ const b=await request.json();
+ if(b.operation==='settings'){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(b.deadline))return reply({error:'Data inválida'},400);
+ if(b.video_url){let u=new URL(b.video_url);if(u.protocol!=='https:')return reply({error:'Use HTTPS'},400);}
+ await sql`UPDATE wedding_settings SET deadline=(${b.deadline}::date+1)::timestamp AT TIME ZONE 'America/Bahia',video_url=${b.video_url||null} WHERE id=1`;return reply({ok:true});}
+ if(b.operation==='sent'){if(typeof b.sent!=='boolean')return reply({error:'Dados inválidos'},400);await sql`UPDATE wedding_invites SET sent=${b.sent} WHERE id=${b.id}::uuid`;return reply({ok:true});}
+ if(b.operation==='correct'){
+ const guests=await sql`SELECT id FROM wedding_guests WHERE invite_id=${b.id}::uuid`;
+ if(!guests.length||!Array.isArray(b.answers)||b.answers.length!==guests.length||guests.some(g=>b.answers.filter(a=>a.id===g.id&&typeof a.attending==='boolean').length!==1))return reply({error:'Responda todos os convidados'},400);
+ await sql.transaction([sql`INSERT INTO wedding_rsvp(invite_id) VALUES (${b.id}::uuid) ON CONFLICT(invite_id) DO UPDATE SET submitted_at=now()`,sql`INSERT INTO wedding_rsvp_answers(invite_id,guest_id,attending) SELECT ${b.id}::uuid,x.id,x.attending FROM jsonb_to_recordset(${JSON.stringify(b.answers)}::jsonb) AS x(id uuid,attending boolean) ON CONFLICT(invite_id,guest_id) DO UPDATE SET attending=excluded.attending`,sql`INSERT INTO wedding_audit_log(invite_id,action) VALUES (${b.id}::uuid,'admin_correct')`]);return reply({ok:true});}
+ if(b.operation==='rename'){if(typeof b.label!=='string'||!b.label.trim()||!Array.isArray(b.guests))return reply({error:'Dados inválidos'},400);const g=await sql`SELECT id FROM wedding_guests WHERE invite_id=${b.id}::uuid`;if(g.length!==b.guests.length||g.some(x=>b.guests.filter(y=>y.id===x.id&&typeof y.name==='string'&&y.name.trim()).length!==1))return reply({error:'Integrantes inválidos'},400);await sql.transaction([sql`UPDATE wedding_invites SET label=${b.label} WHERE id=${b.id}::uuid`,sql`UPDATE wedding_guests g SET name=x.name FROM jsonb_to_recordset(${JSON.stringify(b.guests)}::jsonb) x(id uuid,name text) WHERE g.id=x.id AND g.invite_id=${b.id}::uuid`]);return reply({ok:true});}
+ return reply({error:'Operação inválida'},400);}
+ if(request.method==='GET'&&url.searchParams.get('settings')==='1'){const [s]=await sql`SELECT to_char((deadline AT TIME ZONE 'America/Bahia')::date-1,'YYYY-MM-DD') AS deadline,video_url FROM wedding_settings WHERE id=1`;return reply(s);}
  if(request.method==='GET')return reply(await sql`SELECT i.*,r.submitted_at,coalesce((SELECT json_agg(json_build_object('id',g.id,'name',g.name,'attending',a.attending) ORDER BY g.name) FROM wedding_guests g LEFT JOIN wedding_rsvp_answers a ON a.guest_id=g.id WHERE g.invite_id=i.id),'[]') guests FROM wedding_invites i LEFT JOIN wedding_rsvp r ON r.invite_id=i.id ORDER BY i.label`);
  if(request.method==='POST'){const b=await request.json();if(typeof b.label!=='string'||!['festa','cerimonia'].includes(b.modality)||!Array.isArray(b.names)||!b.names.length||b.names.some(n=>typeof n!=='string'||!n.trim()))return reply({error:'Dados inválidos'},400);
  const [i]=await sql`WITH i AS (INSERT INTO wedding_invites(label,modality) VALUES (${b.label},${b.modality}) RETURNING *) , g AS (INSERT INTO wedding_guests(invite_id,name) SELECT i.id,n FROM i CROSS JOIN unnest(${b.names}::text[]) n) SELECT * FROM i`;return reply(i,201);}
